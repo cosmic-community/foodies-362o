@@ -1,6 +1,7 @@
 import { cache } from 'react'
+import { unstable_cache } from 'next/cache'
 import { createBucketClient } from '@cosmicjs/sdk'
-import { getCosmic } from '@/lib/cosmic-preview'
+import { getCosmic, getPreviewToken } from '@/lib/cosmic-preview'
 import type { Author, Category, CosmicImage, Post } from '@/types'
 
 export const cosmic = createBucketClient({
@@ -45,28 +46,55 @@ export function formatDate(item: { published_at?: string | null; modified_at?: s
   return new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(time)
 }
 
-async function findMany<T>(query: Record<string, unknown>): Promise<T[]> {
-  const { cosmic: client, previewToken } = await getCosmic()
+const CACHE_OPTIONS = { revalidate: 60 }
+
+async function queryMany(client: typeof cosmic, query: Record<string, unknown>, previewToken?: string): Promise<unknown[]> {
   try {
     const request = client.objects.find(query).props(PROPS).depth(1)
     const response = previewToken ? await request.status('any') : await request
-    return response.objects as T[]
+    return response.objects as unknown[]
   } catch (error) {
     if (hasStatus(error) && error.status === 404) return []
     throw new Error('Failed to fetch content')
   }
 }
 
-async function findOne<T>(type: string, slug: string): Promise<T | null> {
-  const { cosmic: client, previewToken } = await getCosmic()
+async function queryOne(client: typeof cosmic, type: string, slug: string, previewToken?: string): Promise<unknown> {
   try {
     const request = client.objects.findOne({ type, slug }).props(PROPS).depth(1)
     const response = previewToken ? await request.status('any') : await request
-    return (response.object as T) ?? null
+    return response.object ?? null
   } catch (error) {
     if (hasStatus(error) && error.status === 404) return null
     throw new Error('Failed to fetch content')
   }
+}
+
+const cachedMany = unstable_cache(
+  (query: Record<string, unknown>) => queryMany(cosmic, query),
+  ['cosmic-find-many'],
+  CACHE_OPTIONS,
+)
+
+const cachedOne = unstable_cache(
+  (type: string, slug: string) => queryOne(cosmic, type, slug),
+  ['cosmic-find-one'],
+  CACHE_OPTIONS,
+)
+
+// Preview requests skip the cache so drafts are always fresh and never shared.
+async function findMany<T>(query: Record<string, unknown>): Promise<T[]> {
+  const token = await getPreviewToken()
+  if (!token) return (await cachedMany(query)) as T[]
+  const { cosmic: client } = await getCosmic(token)
+  return (await queryMany(client, query, token)) as T[]
+}
+
+async function findOne<T>(type: string, slug: string): Promise<T | null> {
+  const token = await getPreviewToken()
+  if (!token) return (await cachedOne(type, slug)) as T | null
+  const { cosmic: client } = await getCosmic(token)
+  return (await queryOne(client, type, slug, token)) as T | null
 }
 
 const newestFirst = (posts: Post[]) => [...posts].sort((a, b) => getDateValue(b) - getDateValue(a))
