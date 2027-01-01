@@ -5,6 +5,8 @@ import Footer from '@/components/Footer'
 import CosmicBadge from '@/components/CosmicBadge'
 
 export const dynamic = 'force-dynamic'
+// Pages stay server-rendered per request; this keeps force-dynamic from disabling the content cache.
+export const fetchCache = 'default-no-store'
 
 export const metadata: Metadata = {
   title: { default: 'Foodies | Eat your way around the world', template: '%s | Foodies' },
